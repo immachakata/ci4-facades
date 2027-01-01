@@ -159,12 +159,130 @@ $this->transaction(function () use ($users) {
 });
 ```
 
+### Attribute Routing (`Route` Facade & `Attributes\*`)
+
+Define routes directly on your CodeIgniter 4 controllers using **PHP 8+ attributes**—supporting **both Laravel-style and Symfony-style** syntax (or a mix of both).
+
+#### 1. Register Attributes in `app/Config/Routes.php`
+
+```php
+use IsaacMachakata\Ci4Facades\Route;
+
+// Auto-discover and register all controllers in app/Controllers
+Route::registerDirectory(APPPATH . 'Controllers', $routes);
+
+// Or configure a group/prefix/filter with the fluent registrar
+Route::registrar($routes)
+    ->prefix('api/v1')
+    ->middleware('api')
+    ->registerDirectory(APPPATH . 'Controllers/Api');
+
+// Or register explicit controller classes
+Route::registerClasses([
+    \App\Controllers\UserController::class,
+    \App\Controllers\PostController::class,
+], $routes);
+```
+
+#### 2. Laravel-Style Attributes
+
+```php
+<?php
+
+namespace App\Controllers;
+
+use IsaacMachakata\Ci4Facades\Attributes\Delete;
+use IsaacMachakata\Ci4Facades\Attributes\Get;
+use IsaacMachakata\Ci4Facades\Attributes\MatchRoute;
+use IsaacMachakata\Ci4Facades\Attributes\Middleware;
+use IsaacMachakata\Ci4Facades\Attributes\Patch;
+use IsaacMachakata\Ci4Facades\Attributes\Post;
+use IsaacMachakata\Ci4Facades\Attributes\Prefix;
+use IsaacMachakata\Ci4Facades\Attributes\Put;
+use IsaacMachakata\Ci4Facades\Attributes\WhereNumber;
+use IsaacMachakata\Ci4Facades\Attributes\WithoutMiddleware;
+
+#[Prefix('api/users', name: 'users.')]
+#[Middleware('auth')]
+class UserController extends BaseController
+{
+    #[Get('/', name: 'index')]
+    public function index() {}
+
+    #[Get('/{id}', name: 'show')]
+    #[WhereNumber('id')]
+    public function show(int $id) {}
+
+    #[Post('/', name: 'store')]
+    public function store() {}
+
+    #[Put('/{id}', name: 'update')]
+    #[Patch('/{id}')]
+    #[WhereNumber('id')]
+    public function update(int $id) {}
+
+    #[Delete('/{id}', name: 'destroy')]
+    #[WhereNumber('id')]
+    public function destroy(int $id) {}
+
+    #[Get('/public/{page?}', name: 'public')]
+    #[WithoutMiddleware('auth')]
+    public function publicList($page = 1) {}
+
+    #[MatchRoute(['GET', 'POST'], '/search', name: 'search')]
+    public function search() {}
+}
+```
+
+#### 3. Symfony-Style Attributes
+
+```php
+<?php
+
+namespace App\Controllers;
+
+use IsaacMachakata\Ci4Facades\Attributes\Route;
+
+#[Route('/blog', name: 'blog_')]
+class BlogController extends BaseController
+{
+    #[Route('/{page<\d+>?1}', name: 'list', methods: ['GET'])]
+    public function list(int $page = 1) {}
+
+    #[Route('/{slug}', name: 'show', methods: ['GET'], requirements: ['slug' => '[a-z0-9-]+'])]
+    public function show(string $slug) {}
+
+    #[Route('/{id}', name: 'update', methods: ['PUT', 'PATCH'], requirements: ['id' => '\d+'], filter: 'auth')]
+    public function update(int $id) {}
+}
+```
+
+#### 4. Invokable Controllers
+
+```php
+use IsaacMachakata\Ci4Facades\Attributes\Get;
+
+#[Get('/health', name: 'health')]
+class HealthCheckController extends BaseController
+{
+    public function __invoke() {}
+}
+```
+
+#### Available Route Attributes (`IsaacMachakata\Ci4Facades\Attributes\*`)
+
+- **Route & HTTP Verbs**: `#[Route]`, `#[Get]`, `#[Post]`, `#[Put]`, `#[Patch]`, `#[Delete]`, `#[Options]`, `#[Head]`, `#[Any]`, `#[MatchRoute]`, `#[Cli]`
+- **Grouping & Modifiers**: `#[Prefix]`, `#[Name]`, `#[Group]`, `#[Middleware]` / `#[Filter]`, `#[WithoutMiddleware]` / `#[WithoutFilter]`, `#[Domain]`, `#[Subdomain]`, `#[Defaults]`
+- **Parameter Constraints**: `#[Where]`, `#[WhereNumber]`, `#[WhereAlpha]`, `#[WhereAlphaNumeric]`, `#[WhereUuid]`, `#[WhereIn]`
+- **Inline Placeholder Syntax**: `{id}`, `{id?}`, `{page?1}`, `{id<\d+>}`, `{page<\d+>?1}`, `{id:\d+}`, and native CodeIgniter placeholders like `(:num)` or `(:segment)`
+
 ## Roadmap
 
 - [x] Migration traits (`use IsaacMachakata\Ci4Facades`)
 - [x] Logging facade (`Log::info("message")`)
 - [x] Expressive `Schema` & `Blueprint` builder helpers
 - [x] Database transactions (`DB::transaction()`)
+- [x] Attribute routing (`Route` facade & Laravel/Symfony attributes)
 - [ ] Additional CodeIgniter 4 service facades
 
 ## Contributing
