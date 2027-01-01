@@ -11,20 +11,24 @@ use Attribute;
 class Post extends Route
 {
     /**
-     * @param string                    $uri
-     * @param string|null               $name
-     * @param string|array<int, string> $middleware
-     * @param string|array<int, string> $filter
-     * @param array<string, string>     $where
-     * @param array<string, mixed>      $defaults
-     * @param string|null               $host
-     * @param string|null               $subdomain
-     * @param int|null                  $priority
-     * @param array<string, mixed>      $options
+     * @param string                           $uri
+     * @param string|array<string, mixed>|null $name      Route name or CI4 options array
+     * @param string|array<int, string>        $middleware
+     * @param string|array<int, string>        $filter
+     * @param array<string, string>            $where
+     * @param array<string, mixed>             $defaults
+     * @param string|null                      $host
+     * @param string|null                      $subdomain
+     * @param int|null                         $priority
+     * @param array<string, mixed>             $options
+     * @param string|null                      $as        CodeIgniter 4 alias for $name
+     * @param string|null                      $hostname  CodeIgniter 4 alias for $host
+     * @param int|null                         $offset    CodeIgniter 4 'offset' route option
+     * @param string|null                      $namespace CodeIgniter 4 'namespace' route option
      */
     public function __construct(
         string $uri = '',
-        ?string $name = null,
+        $name = null,
         $middleware = [],
         $filter = [],
         array $where = [],
@@ -32,7 +36,11 @@ class Post extends Route
         ?string $host = null,
         ?string $subdomain = null,
         ?int $priority = null,
-        array $options = []
+        array $options = [],
+        ?string $as = null,
+        ?string $hostname = null,
+        ?int $offset = null,
+        ?string $namespace = null
     ) {
         parent::__construct(
             $uri,
@@ -46,7 +54,11 @@ class Post extends Route
             $middleware,
             $filter,
             [],
-            $options
+            $options,
+            $as,
+            $hostname,
+            $offset,
+            $namespace
         );
     }
 }

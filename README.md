@@ -161,7 +161,7 @@ $this->transaction(function () use ($users) {
 
 ### Attribute Routing (`Route` Facade & `Attributes\*`)
 
-Define routes directly on your CodeIgniter 4 controllers using **PHP 8+ attributes**—supporting **both Laravel-style and Symfony-style** syntax (or a mix of both).
+Define routes directly on your CodeIgniter 4 controllers using **PHP 8+ attributes**—supporting **CodeIgniter 4-style, Laravel-style, and Symfony-style** syntax (or any mix of them).
 
 #### 1. Register Attributes in `app/Config/Routes.php`
 
@@ -174,7 +174,8 @@ Route::registerDirectory(APPPATH . 'Controllers', $routes);
 // Or configure a group/prefix/filter with the fluent registrar
 Route::registrar($routes)
     ->prefix('api/v1')
-    ->middleware('api')
+    ->as('api.')
+    ->filter('api')
     ->registerDirectory(APPPATH . 'Controllers/Api');
 
 // Or register explicit controller classes
@@ -184,7 +185,60 @@ Route::registerClasses([
 ], $routes);
 ```
 
-#### 2. Laravel-Style Attributes
+#### 2. CodeIgniter 4-Style Attributes
+
+Use native CI4 placeholders (`(:num)`, `(:segment)`, `(:any)`, `{locale}`, custom `#[Placeholder]`), CI4 options arrays (`['as' => ..., 'filter' => ..., 'hostname' => ..., 'offset' => ...]`) or named arguments (`as:`, `filter:`, `hostname:`, `subdomain:`, `namespace:`, `offset:`, `priority:`), plus CI4-specific attributes like `#[Group]`, `#[Add]`, `#[Cli]`, `#[Resource]`, `#[Presenter]`, `#[Redirect]`, `#[View]`, and `#[Environment]`:
+
+```php
+<?php
+
+namespace App\Controllers;
+
+use IsaacMachakata\Ci4Facades\Attributes\Add;
+use IsaacMachakata\Ci4Facades\Attributes\Cli;
+use IsaacMachakata\Ci4Facades\Attributes\Environment;
+use IsaacMachakata\Ci4Facades\Attributes\Get;
+use IsaacMachakata\Ci4Facades\Attributes\Group;
+use IsaacMachakata\Ci4Facades\Attributes\Placeholder;
+use IsaacMachakata\Ci4Facades\Attributes\Post;
+use IsaacMachakata\Ci4Facades\Attributes\Presenter;
+use IsaacMachakata\Ci4Facades\Attributes\Redirect;
+use IsaacMachakata\Ci4Facades\Attributes\Resource;
+use IsaacMachakata\Ci4Facades\Attributes\View;
+
+#[Group('admin', ['filter' => 'auth', 'as' => 'admin.'])]
+#[Placeholder('uuid', '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')]
+#[View('about', 'pages/about', ['as' => 'about'])]
+#[Redirect('legacy-home', 'admin.dashboard', 301)]
+class AdminController extends BaseController
+{
+    #[Get('dashboard', ['as' => 'dashboard'])]
+    public function dashboard() {}
+
+    #[Get('users/(:uuid)', as: 'users.show', hostname: 'admin.example.com')]
+    #[Redirect('old-users/(:uuid)', status: 301)] // Targets 'admin.users.show' automatically
+    public function show(string $uuid) {}
+
+    #[Get('{locale}/books/(:num)', as: 'books.show')]
+    public function book(int $id) {} // Preserves CI4's native {locale} placeholder
+
+    #[Add('fallback/(:any)', ['as' => 'fallback'])]
+    public function fallback(string $path) {}
+
+    #[Cli('sync/(:segment)')]
+    #[Environment('development', 'testing')]
+    public function sync(string $target) {}
+}
+
+// RESTful CI4 Resource & Presenter controllers
+#[Resource('photos', only: ['index', 'show', 'create'], websafe: true, placeholder: '(:num)', filter: 'auth')]
+class Photos extends BaseController {}
+
+#[Presenter('articles', ['except' => ['remove', 'delete'], 'filter' => 'auth'])]
+class Articles extends BaseController {}
+```
+
+#### 3. Laravel-Style Attributes
 
 ```php
 <?php
@@ -234,7 +288,7 @@ class UserController extends BaseController
 }
 ```
 
-#### 3. Symfony-Style Attributes
+#### 4. Symfony-Style Attributes
 
 ```php
 <?php
@@ -257,7 +311,7 @@ class BlogController extends BaseController
 }
 ```
 
-#### 4. Invokable Controllers
+#### 5. Invokable Controllers
 
 ```php
 use IsaacMachakata\Ci4Facades\Attributes\Get;
@@ -271,10 +325,11 @@ class HealthCheckController extends BaseController
 
 #### Available Route Attributes (`IsaacMachakata\Ci4Facades\Attributes\*`)
 
-- **Route & HTTP Verbs**: `#[Route]`, `#[Get]`, `#[Post]`, `#[Put]`, `#[Patch]`, `#[Delete]`, `#[Options]`, `#[Head]`, `#[Any]`, `#[MatchRoute]`, `#[Cli]`
-- **Grouping & Modifiers**: `#[Prefix]`, `#[Name]`, `#[Group]`, `#[Middleware]` / `#[Filter]`, `#[WithoutMiddleware]` / `#[WithoutFilter]`, `#[Domain]`, `#[Subdomain]`, `#[Defaults]`
+- **Route & HTTP Verbs**: `#[Route]`, `#[Get]`, `#[Post]`, `#[Put]`, `#[Patch]`, `#[Delete]`, `#[Options]`, `#[Head]`, `#[Any]`, `#[Add]`, `#[MatchRoute]`, `#[Cli]`
+- **CodeIgniter 4 Native Helpers**: `#[Resource]`, `#[Presenter]`, `#[Redirect]`, `#[View]`, `#[Environment]`, `#[Placeholder]`, `#[Hostname]`
+- **Grouping & Modifiers**: `#[Group]`, `#[Prefix]`, `#[Name]`, `#[Filter]` / `#[Middleware]`, `#[WithoutFilter]` / `#[WithoutMiddleware]`, `#[Domain]` / `#[Hostname]`, `#[Subdomain]`, `#[Defaults]`
 - **Parameter Constraints**: `#[Where]`, `#[WhereNumber]`, `#[WhereAlpha]`, `#[WhereAlphaNumeric]`, `#[WhereUuid]`, `#[WhereIn]`
-- **Inline Placeholder Syntax**: `{id}`, `{id?}`, `{page?1}`, `{id<\d+>}`, `{page<\d+>?1}`, `{id:\d+}`, and native CodeIgniter placeholders like `(:num)` or `(:segment)`
+- **Inline Placeholder Syntax**: Native CI4 placeholders (`(:num)`, `(:segment)`, `(:any)`, `(:alpha)`, `(:alphanum)`, `(:hash)`, custom `(:name)`, `{locale}`), Laravel (`{id}`, `{id?}`, `{id:\d+}`), and Symfony (`{id<\d+>}`, `{page?1}`, `{page<\d+>?1}`)
 
 ## Roadmap
 
@@ -282,7 +337,7 @@ class HealthCheckController extends BaseController
 - [x] Logging facade (`Log::info("message")`)
 - [x] Expressive `Schema` & `Blueprint` builder helpers
 - [x] Database transactions (`DB::transaction()`)
-- [x] Attribute routing (`Route` facade & Laravel/Symfony attributes)
+- [x] Attribute routing (`Route` facade & CodeIgniter 4 / Laravel / Symfony attributes)
 - [ ] Additional CodeIgniter 4 service facades
 
 ## Contributing

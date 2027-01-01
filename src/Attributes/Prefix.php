@@ -17,9 +17,9 @@ class Prefix
      */
     public ?string $name;
 
-    public function __construct(string $prefix, ?string $name = null)
+    public function __construct(string $prefix, ?string $name = null, ?string $as = null)
     {
         $this->prefix = $prefix;
-        $this->name   = $name;
+        $this->name   = $as ?? $name;
     }
 }

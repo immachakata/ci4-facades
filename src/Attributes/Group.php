@@ -49,25 +49,39 @@ class Group
     public ?int $priority;
 
     /**
+     * @var int|null
+     */
+    public ?int $offset;
+
+    /**
+     * @var string|null
+     */
+    public ?string $namespace;
+
+    /**
      * @var array<string, mixed>
      */
     public array $options;
 
     /**
-     * @param string                    $prefix
-     * @param string|null               $name
-     * @param string|array<int, string> $middleware
-     * @param string|array<int, string> $filter
-     * @param string|null               $host
-     * @param string|null               $subdomain
-     * @param array<string, string>     $where
-     * @param array<string, mixed>      $defaults
-     * @param int|null                  $priority
-     * @param array<string, mixed>      $options
+     * @param string                           $prefix
+     * @param string|array<string, mixed>|null $name      Route name prefix or CI4 group options array
+     * @param string|array<int, string>        $middleware
+     * @param string|array<int, string>        $filter
+     * @param string|null                      $host
+     * @param string|null                      $subdomain
+     * @param array<string, string>            $where
+     * @param array<string, mixed>             $defaults
+     * @param int|null                         $priority
+     * @param array<string, mixed>             $options
+     * @param string|null                      $as        CodeIgniter 4 alias for $name
+     * @param string|null                      $hostname  CodeIgniter 4 alias for $host
+     * @param int|null                         $offset    CodeIgniter 4 'offset' route option
+     * @param string|null                      $namespace CodeIgniter 4 'namespace' route option
      */
     public function __construct(
         string $prefix = '',
-        ?string $name = null,
+        $name = null,
         $middleware = [],
         $filter = [],
         ?string $host = null,
@@ -75,16 +89,45 @@ class Group
         array $where = [],
         array $defaults = [],
         ?int $priority = null,
-        array $options = []
+        array $options = [],
+        ?string $as = null,
+        ?string $hostname = null,
+        ?int $offset = null,
+        ?string $namespace = null
     ) {
+        if (is_array($name)) {
+            $options = array_merge($name, $options);
+            $name    = null;
+        }
+
+        $optionAs        = isset($options['as']) ? (string) $options['as'] : null;
+        $optionFilter    = $options['filter'] ?? [];
+        $optionHostname  = isset($options['hostname']) ? (string) $options['hostname'] : null;
+        $optionSubdomain = isset($options['subdomain']) ? (string) $options['subdomain'] : null;
+        $optionPriority  = isset($options['priority']) ? (int) $options['priority'] : null;
+        $optionOffset    = isset($options['offset']) ? (int) $options['offset'] : null;
+        $optionNamespace = isset($options['namespace']) ? (string) $options['namespace'] : null;
+
+        unset(
+            $options['as'],
+            $options['filter'],
+            $options['hostname'],
+            $options['subdomain'],
+            $options['priority'],
+            $options['offset'],
+            $options['namespace']
+        );
+
         $this->prefix    = $prefix;
-        $this->name      = $name;
-        $this->filters   = self::mergeFilters($middleware, $filter);
-        $this->host      = $host;
-        $this->subdomain = $subdomain;
+        $this->name      = $as ?? $name ?? $optionAs;
+        $this->filters   = self::mergeFilters($middleware, self::mergeFilters($filter, $optionFilter));
+        $this->host      = $hostname ?? $host ?? $optionHostname;
+        $this->subdomain = $subdomain ?? $optionSubdomain;
         $this->where     = $where;
         $this->defaults  = $defaults;
-        $this->priority  = $priority;
+        $this->priority  = $priority ?? $optionPriority;
+        $this->offset    = $offset ?? $optionOffset;
+        $this->namespace = $namespace ?? $optionNamespace;
         $this->options   = $options;
     }
 

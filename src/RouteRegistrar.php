@@ -5,12 +5,18 @@ namespace IsaacMachakata\Ci4Facades;
 use InvalidArgumentException;
 use IsaacMachakata\Ci4Facades\Attributes\Defaults;
 use IsaacMachakata\Ci4Facades\Attributes\Domain;
+use IsaacMachakata\Ci4Facades\Attributes\Environment;
 use IsaacMachakata\Ci4Facades\Attributes\Group;
 use IsaacMachakata\Ci4Facades\Attributes\Middleware;
 use IsaacMachakata\Ci4Facades\Attributes\Name;
+use IsaacMachakata\Ci4Facades\Attributes\Placeholder;
 use IsaacMachakata\Ci4Facades\Attributes\Prefix;
+use IsaacMachakata\Ci4Facades\Attributes\Presenter;
+use IsaacMachakata\Ci4Facades\Attributes\Redirect;
+use IsaacMachakata\Ci4Facades\Attributes\Resource;
 use IsaacMachakata\Ci4Facades\Attributes\Route as RouteAttribute;
 use IsaacMachakata\Ci4Facades\Attributes\Subdomain;
+use IsaacMachakata\Ci4Facades\Attributes\View;
 use IsaacMachakata\Ci4Facades\Attributes\Where;
 use IsaacMachakata\Ci4Facades\Attributes\WithoutMiddleware;
 use RecursiveDirectoryIterator;
@@ -24,8 +30,11 @@ use RuntimeException;
  * Discovers controller classes and registers PHP 8 attribute routes onto
  * CodeIgniter 4's RouteCollection.
  *
- * Supports both Symfony-style (`#[Route]`) and Laravel-style (`#[Get]`,
- * `#[Post]`, `#[Prefix]`, `#[Middleware]`, `#[Where*]`, etc.) attributes.
+ * Supports CodeIgniter 4-style (`#[Get('users/(:num)', ['as' => ...])]`,
+ * `#[Group]`, `#[Resource]`, `#[Presenter]`, `#[Redirect]`, `#[Environment]`,
+ * `#[Placeholder]`, `#[View]`, `#[Add]`, `#[Cli]`), Symfony-style (`#[Route]`),
+ * and Laravel-style (`#[Get]`, `#[Post]`, `#[Prefix]`, `#[Middleware]`, `#[Where*]`)
+ * attributes.
  */
 class RouteRegistrar
 {
@@ -55,9 +64,19 @@ class RouteRegistrar
     protected ?string $subdomain = null;
 
     /**
+     * @var string|null
+     */
+    protected ?string $namespace = null;
+
+    /**
      * @var array<string, string>
      */
     protected array $where = [];
+
+    /**
+     * @var array<int, string>
+     */
+    protected array $environments = [];
 
     /**
      * @var array<int, string>
@@ -108,6 +127,14 @@ class RouteRegistrar
     }
 
     /**
+     * CodeIgniter 4 alias for `name()`.
+     */
+    public function as(string $namePrefix): self
+    {
+        return $this->name($namePrefix);
+    }
+
+    /**
      * Apply middleware (CodeIgniter 4 route filters) to all registered routes.
      *
      * @param string|array<int, string> $middleware
@@ -153,11 +180,64 @@ class RouteRegistrar
     }
 
     /**
+     * CodeIgniter 4 alias for `domain()`.
+     */
+    public function hostname(?string $hostname): self
+    {
+        return $this->domain($hostname);
+    }
+
+    /**
      * Apply a default subdomain constraint to all registered routes.
      */
     public function subdomain(?string $subdomain): self
     {
         $this->subdomain = $subdomain;
+
+        return $this;
+    }
+
+    /**
+     * Apply a default CodeIgniter 4 `namespace` option to all registered routes.
+     */
+    public function namespace(?string $namespace): self
+    {
+        $this->namespace = $namespace;
+
+        return $this;
+    }
+
+    /**
+     * Register CodeIgniter 4 custom route placeholder(s) via `$routes->addPlaceholder()`.
+     *
+     * @param string|array<string, string> $placeholder
+     */
+    public function placeholder($placeholder, ?string $pattern = null): self
+    {
+        $placeholders = is_array($placeholder)
+            ? $placeholder
+            : ($pattern !== null ? [$placeholder => $pattern] : []);
+
+        $this->registerPlaceholders($placeholders);
+
+        return $this;
+    }
+
+    /**
+     * Restrict all routes registered by this registrar to specific CI4 environment(s).
+     *
+     * @param string|array<int, string> ...$environments
+     */
+    public function environment(...$environments): self
+    {
+        foreach ($environments as $item) {
+            foreach ((array) $item as $env) {
+                $name = trim((string) $env);
+                if ($name !== '' && ! in_array($name, $this->environments, true)) {
+                    $this->environments[] = $name;
+                }
+            }
+        }
 
         return $this;
     }
@@ -293,6 +373,30 @@ class RouteRegistrar
         $classMeta   = $this->readClassMetadata($reflection);
         $classRoutes = $this->instantiateAttributes($reflection, RouteAttribute::class);
 
+        if (! empty($classMeta['placeholders'])) {
+            $this->registerPlaceholders($classMeta['placeholders']);
+        }
+
+        // Register CI4 class-level #[Resource] / #[Presenter] attributes.
+        /** @var Resource $resource */
+        foreach ($this->instantiateAttributes($reflection, Resource::class) as $resource) {
+            $this->registerResourceOrPresenter($reflection->getName(), $classMeta, $resource);
+        }
+
+        // Register CI4 class-level #[View] attributes.
+        /** @var View $view */
+        foreach ($this->instantiateAttributes($reflection, View::class) as $view) {
+            $this->registerView($reflection->getName(), $classMeta, $view);
+        }
+
+        // Register CI4 class-level #[Redirect] attributes.
+        /** @var Redirect $redirect */
+        foreach ($this->instantiateAttributes($reflection, Redirect::class) as $redirect) {
+            if ($redirect->to !== null && $redirect->to !== '') {
+                $this->registerRedirect($reflection->getName(), null, $classMeta, [], $redirect, $redirect->to);
+            }
+        }
+
         $routedMethods = [];
         foreach ($reflection->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
             if ($method->isAbstract()) {
@@ -318,17 +422,27 @@ class RouteRegistrar
             $invokeMethod = $reflection->getMethod('__invoke');
             if ($invokeMethod->isPublic() && ! $invokeMethod->isAbstract()) {
                 $methodMeta = $this->readMethodMetadata($invokeMethod);
+                if (! empty($methodMeta['placeholders'])) {
+                    $this->registerPlaceholders($methodMeta['placeholders']);
+                }
+
+                $firstTarget = null;
                 foreach ($classRoutes as $routeAttr) {
-                    $this->compileAndRegister(
+                    $target = $this->compileAndRegister(
                         $reflection->getName(),
-                        '__invoke',
+                        $invokeMethod,
                         $classMeta,
                         null,
                         $methodMeta,
                         $routeAttr,
                         true
                     );
+                    if ($firstTarget === null) {
+                        $firstTarget = $target;
+                    }
                 }
+
+                $this->registerMethodRedirects($reflection->getName(), '__invoke', $classMeta, $methodMeta, $firstTarget);
 
                 return $this;
             }
@@ -346,17 +460,33 @@ class RouteRegistrar
                 $method     = $entry['method'];
                 $methodMeta = $this->readMethodMetadata($method);
 
+                if (! empty($methodMeta['placeholders'])) {
+                    $this->registerPlaceholders($methodMeta['placeholders']);
+                }
+
+                $firstTarget = null;
                 foreach ($entry['routes'] as $routeAttr) {
-                    $this->compileAndRegister(
+                    $target = $this->compileAndRegister(
                         $reflection->getName(),
-                        $method->getName(),
+                        $method,
                         $classMeta,
                         $classRoute,
                         $methodMeta,
                         $routeAttr,
                         false
                     );
+                    if ($firstTarget === null) {
+                        $firstTarget = $target;
+                    }
                 }
+
+                $this->registerMethodRedirects(
+                    $reflection->getName(),
+                    $method->getName(),
+                    $classMeta,
+                    $methodMeta,
+                    $firstTarget
+                );
             }
         }
 
@@ -409,15 +539,19 @@ class RouteRegistrar
     protected function readClassMetadata(ReflectionClass $reflection): array
     {
         $meta = [
-            'prefix'    => '',
-            'name'      => '',
-            'filters'   => [],
-            'host'      => null,
-            'subdomain' => null,
-            'where'     => [],
-            'defaults'  => [],
-            'priority'  => null,
-            'options'   => [],
+            'prefix'       => '',
+            'name'         => '',
+            'filters'      => [],
+            'host'         => null,
+            'subdomain'    => null,
+            'where'        => [],
+            'defaults'     => [],
+            'priority'     => null,
+            'offset'       => null,
+            'namespace'    => null,
+            'options'      => [],
+            'environments' => [],
+            'placeholders' => [],
         ];
 
         /** @var Group $group */
@@ -437,6 +571,12 @@ class RouteRegistrar
             }
             if ($group->priority !== null) {
                 $meta['priority'] = $group->priority;
+            }
+            if ($group->offset !== null) {
+                $meta['offset'] = $group->offset;
+            }
+            if ($group->namespace !== null) {
+                $meta['namespace'] = $group->namespace;
             }
         }
 
@@ -478,6 +618,16 @@ class RouteRegistrar
             $meta['defaults'] = array_merge($meta['defaults'], $defaults->defaults);
         }
 
+        /** @var Environment $env */
+        foreach ($this->instantiateAttributes($reflection, Environment::class) as $env) {
+            $meta['environments'] = self::appendUnique($meta['environments'], $env->environments);
+        }
+
+        /** @var Placeholder $placeholder */
+        foreach ($this->instantiateAttributes($reflection, Placeholder::class) as $placeholder) {
+            $meta['placeholders'] = array_merge($meta['placeholders'], $placeholder->placeholders);
+        }
+
         return $meta;
     }
 
@@ -499,6 +649,9 @@ class RouteRegistrar
             'subdomain'        => null,
             'where'            => [],
             'defaults'         => [],
+            'environments'     => [],
+            'placeholders'     => [],
+            'redirects'        => [],
         ];
 
         /** @var Prefix $prefix */
@@ -548,6 +701,21 @@ class RouteRegistrar
             $meta['defaults'] = array_merge($meta['defaults'], $defaults->defaults);
         }
 
+        /** @var Environment $env */
+        foreach ($this->instantiateAttributes($method, Environment::class) as $env) {
+            $meta['environments'] = self::appendUnique($meta['environments'], $env->environments);
+        }
+
+        /** @var Placeholder $placeholder */
+        foreach ($this->instantiateAttributes($method, Placeholder::class) as $placeholder) {
+            $meta['placeholders'] = array_merge($meta['placeholders'], $placeholder->placeholders);
+        }
+
+        /** @var Redirect $redirect */
+        foreach ($this->instantiateAttributes($method, Redirect::class) as $redirect) {
+            $meta['redirects'][] = $redirect;
+        }
+
         return $meta;
     }
 
@@ -555,23 +723,29 @@ class RouteRegistrar
      * Merge class, method, and route attribute metadata, compile URI variants,
      * and register them on CodeIgniter's RouteCollection.
      *
+     * Returns the route name (if set) or the first compiled URI path, which
+     * method-level `#[Redirect]` attributes can reference as their target.
+     *
      * @param string               $controllerClass
-     * @param string               $methodName
+     * @param ReflectionMethod     $method
      * @param array<string, mixed> $classMeta
      * @param RouteAttribute|null  $classRoute
      * @param array<string, mixed> $methodMeta
      * @param RouteAttribute       $routeAttr
      * @param bool                 $isInvokable
+     * @return string|null
      */
     protected function compileAndRegister(
         string $controllerClass,
-        string $methodName,
+        ReflectionMethod $method,
         array $classMeta,
         ?RouteAttribute $classRoute,
         array $methodMeta,
         RouteAttribute $routeAttr,
         bool $isInvokable
-    ): void {
+    ): ?string {
+        $methodName = $method->getName();
+
         // 1. Path
         $fullPath = self::joinPaths([
             $this->prefix,
@@ -619,7 +793,7 @@ class RouteRegistrar
         $filters = self::appendUnique($inheritedFilters, $methodMeta['filters']);
         $filters = self::appendUnique($filters, $routeAttr->filters);
 
-        // 5. Host, Subdomain, Priority
+        // 5. Host, Subdomain, Priority, Offset, Namespace
         $host = $routeAttr->host
             ?? $methodMeta['host']
             ?? ($classRoute !== null ? $classRoute->host : null)
@@ -635,6 +809,15 @@ class RouteRegistrar
         $priority = $routeAttr->priority
             ?? ($classRoute !== null ? $classRoute->priority : null)
             ?? $classMeta['priority'];
+
+        $offset = $routeAttr->offset
+            ?? ($classRoute !== null ? $classRoute->offset : null)
+            ?? $classMeta['offset'];
+
+        $namespace = $routeAttr->namespace
+            ?? ($classRoute !== null ? $classRoute->namespace : null)
+            ?? $classMeta['namespace']
+            ?? $this->namespace;
 
         // 6. Where / Requirements & Defaults
         $constraints = array_merge(
@@ -681,9 +864,21 @@ class RouteRegistrar
             $options['priority'] = $priority;
         }
 
-        // 8. Compile URI placeholders and optional variants
-        $variants    = $this->compilePathVariants($fullPath, $constraints, $defaults);
-        $baseHandler = '\\' . ltrim($controllerClass, '\\') . '::' . $methodName;
+        if ($offset !== null) {
+            $options['offset'] = $offset;
+        }
+
+        if ($namespace !== null && $namespace !== '') {
+            $options['namespace'] = $namespace;
+        }
+
+        // 8. Environments
+        $environments = $this->resolveEnvironments($classMeta['environments'], $methodMeta['environments']);
+
+        // 9. Compile URI placeholders and optional variants
+        $preserveNativeLocale = ! self::methodHasParameter($method, 'locale');
+        $variants             = $this->compilePathVariants($fullPath, $constraints, $defaults, $preserveNativeLocale);
+        $baseHandler          = '\\' . ltrim($controllerClass, '\\') . '::' . $methodName;
 
         foreach ($variants as $variant) {
             $handler = $baseHandler;
@@ -691,8 +886,268 @@ class RouteRegistrar
                 $handler .= '/' . implode('/', $variant['args']);
             }
 
-            $this->dispatchToRoutes($verbs, $variant['path'], $handler, $options, $controllerClass, $methodName);
+            $this->runInEnvironments($environments, function () use ($verbs, $variant, $handler, $options, $controllerClass, $methodName): void {
+                $this->dispatchToRoutes($verbs, $variant['path'], $handler, $options, $controllerClass, $methodName);
+            });
         }
+
+        if ($fullName !== null) {
+            return $fullName;
+        }
+
+        return $variants[0]['path'] ?? null;
+    }
+
+    /**
+     * Register a CodeIgniter 4 `#[Resource]` or `#[Presenter]` attribute.
+     *
+     * @param string               $controllerClass
+     * @param array<string, mixed> $classMeta
+     * @param Resource             $resource
+     */
+    protected function registerResourceOrPresenter(string $controllerClass, array $classMeta, Resource $resource): void
+    {
+        $isPresenter  = $resource instanceof Presenter;
+        $ciMethod     = $isPresenter ? 'presenter' : 'resource';
+        $resourceName = self::joinPaths([$this->prefix, $classMeta['prefix'], $resource->name], false);
+
+        $filters = self::appendUnique(
+            self::appendUnique($this->filters, $classMeta['filters']),
+            $resource->filters
+        );
+
+        $options = array_merge($classMeta['options'], $resource->options);
+        $options['controller'] = $resource->controller ?? ('\\' . ltrim($controllerClass, '\\'));
+
+        if ($resource->placeholder !== null && $resource->placeholder !== '') {
+            $options['placeholder'] = $resource->placeholder;
+        }
+        if (! empty($resource->only)) {
+            $options['only'] = $resource->only;
+        }
+        if (! empty($resource->except)) {
+            $options['except'] = $resource->except;
+        }
+        if (! $isPresenter && $resource->websafe !== null) {
+            $options['websafe'] = $resource->websafe;
+        }
+
+        if (count($filters) === 1) {
+            $options['filter'] = $filters[0];
+        } elseif (count($filters) > 1) {
+            $options['filter'] = $filters;
+        }
+
+        $host = $resource->hostname ?? $classMeta['host'] ?? $this->host;
+        if ($host !== null && $host !== '') {
+            $options['hostname'] = $host;
+        }
+
+        $subdomain = $resource->subdomain ?? $classMeta['subdomain'] ?? $this->subdomain;
+        if ($subdomain !== null && $subdomain !== '') {
+            $options['subdomain'] = $subdomain;
+        }
+
+        $namespace = $resource->namespace ?? $classMeta['namespace'] ?? $this->namespace;
+        if ($namespace !== null && $namespace !== '') {
+            $options['namespace'] = $namespace;
+        }
+
+        $priority = $resource->priority ?? $classMeta['priority'];
+        if ($priority !== null) {
+            $options['priority'] = $priority;
+        }
+
+        $environments = $this->resolveEnvironments($classMeta['environments'], []);
+
+        $this->runInEnvironments($environments, function () use ($ciMethod, $resourceName, $options, $controllerClass): void {
+            $this->invokeRouteMethod($ciMethod, [$resourceName, $options]);
+            $this->recordRoute([strtoupper($ciMethod)], $resourceName, $options['controller'], $options, $controllerClass, $ciMethod);
+        });
+    }
+
+    /**
+     * Register a CodeIgniter 4 `#[View]` attribute.
+     *
+     * @param string               $controllerClass
+     * @param array<string, mixed> $classMeta
+     * @param View                 $view
+     */
+    protected function registerView(string $controllerClass, array $classMeta, View $view): void
+    {
+        $path = self::joinPaths([$this->prefix, $classMeta['prefix'], $view->from], true);
+
+        $filters = self::appendUnique(
+            self::appendUnique($this->filters, $classMeta['filters']),
+            $view->filters
+        );
+
+        $options = array_merge($classMeta['options'], $view->options);
+
+        if ($view->name !== null && $view->name !== '') {
+            $options['as'] = $this->namePrefix . $classMeta['name'] . $view->name;
+        }
+
+        if (count($filters) === 1) {
+            $options['filter'] = $filters[0];
+        } elseif (count($filters) > 1) {
+            $options['filter'] = $filters;
+        }
+
+        $host = $view->hostname ?? $classMeta['host'] ?? $this->host;
+        if ($host !== null && $host !== '') {
+            $options['hostname'] = $host;
+        }
+
+        $subdomain = $view->subdomain ?? $classMeta['subdomain'] ?? $this->subdomain;
+        if ($subdomain !== null && $subdomain !== '') {
+            $options['subdomain'] = $subdomain;
+        }
+
+        $priority = $view->priority ?? $classMeta['priority'];
+        if ($priority !== null) {
+            $options['priority'] = $priority;
+        }
+
+        $environments = $this->resolveEnvironments($classMeta['environments'], []);
+
+        $this->runInEnvironments($environments, function () use ($path, $view, $options, $controllerClass): void {
+            $this->invokeRouteMethod('view', [$path, $view->view, $options]);
+            $this->recordRoute(['VIEW'], $path, $view->view, $options, $controllerClass, 'view');
+        });
+    }
+
+    /**
+     * Register method-level `#[Redirect]` attributes.
+     *
+     * @param string               $controllerClass
+     * @param string               $methodName
+     * @param array<string, mixed> $classMeta
+     * @param array<string, mixed> $methodMeta
+     * @param string|null          $defaultTarget
+     */
+    protected function registerMethodRedirects(
+        string $controllerClass,
+        string $methodName,
+        array $classMeta,
+        array $methodMeta,
+        ?string $defaultTarget
+    ): void {
+        /** @var Redirect $redirect */
+        foreach ($methodMeta['redirects'] as $redirect) {
+            $target = ($redirect->to !== null && $redirect->to !== '') ? $redirect->to : $defaultTarget;
+            if ($target !== null && $target !== '') {
+                $this->registerRedirect($controllerClass, $methodName, $classMeta, $methodMeta['environments'], $redirect, $target);
+            }
+        }
+    }
+
+    /**
+     * Register a CodeIgniter 4 `addRedirect()` route.
+     *
+     * @param string               $controllerClass
+     * @param string|null          $methodName
+     * @param array<string, mixed> $classMeta
+     * @param array<int, string>   $methodEnvironments
+     * @param Redirect             $redirect
+     * @param string               $target
+     */
+    protected function registerRedirect(
+        string $controllerClass,
+        ?string $methodName,
+        array $classMeta,
+        array $methodEnvironments,
+        Redirect $redirect,
+        string $target
+    ): void {
+        $from         = self::joinPaths([$this->prefix, $classMeta['prefix'], $redirect->from], true);
+        $environments = $this->resolveEnvironments($classMeta['environments'], $methodEnvironments);
+
+        $this->runInEnvironments($environments, function () use ($from, $target, $redirect, $controllerClass, $methodName): void {
+            $this->routes->addRedirect($from, $target, $redirect->status);
+            $this->recordRoute(
+                ['REDIRECT'],
+                $from,
+                $target,
+                ['status' => $redirect->status],
+                $controllerClass,
+                $methodName ?? 'redirect'
+            );
+        });
+    }
+
+    /**
+     * Register custom CodeIgniter 4 route placeholders on RouteCollection.
+     *
+     * @param array<string, string> $placeholders
+     */
+    protected function registerPlaceholders(array $placeholders): void
+    {
+        if (empty($placeholders) || ! method_exists($this->routes, 'addPlaceholder')) {
+            return;
+        }
+
+        foreach ($placeholders as $name => $pattern) {
+            $this->routes->addPlaceholder((string) $name, (string) $pattern);
+        }
+    }
+
+    /**
+     * Resolve effective CI4 environments (method overrides class, which overrides registrar).
+     *
+     * @param array<int, string> $classEnvs
+     * @param array<int, string> $methodEnvs
+     * @return array<int, string>
+     */
+    protected function resolveEnvironments(array $classEnvs, array $methodEnvs): array
+    {
+        if (! empty($methodEnvs)) {
+            return $methodEnvs;
+        }
+
+        if (! empty($classEnvs)) {
+            return $classEnvs;
+        }
+
+        return $this->environments;
+    }
+
+    /**
+     * Execute a route registration callback directly or within CI4 `$routes->environment()`.
+     *
+     * @param array<int, string> $environments
+     * @param callable           $callback
+     */
+    protected function runInEnvironments(array $environments, callable $callback): void
+    {
+        if (empty($environments)) {
+            $callback();
+            return;
+        }
+
+        foreach ($environments as $env) {
+            if (method_exists($this->routes, 'environment')) {
+                $this->routes->environment($env, static function () use ($callback): void {
+                    $callback();
+                });
+            } elseif (defined('ENVIRONMENT') && constant('ENVIRONMENT') === $env) {
+                $callback();
+            }
+        }
+    }
+
+    /**
+     * Check whether a controller method declares a parameter with the given name.
+     */
+    protected static function methodHasParameter(ReflectionMethod $method, string $parameterName): bool
+    {
+        foreach ($method->getParameters() as $parameter) {
+            if ($parameter->getName() === $parameterName) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -807,10 +1262,15 @@ class RouteRegistrar
      * @param string                 $path
      * @param array<string, string>  $constraints
      * @param array<string, mixed>   $defaults
+     * @param bool                   $preserveNativeLocale
      * @return array<int, array{path: string, args: array<int, string>}>
      */
-    protected function compilePathVariants(string $path, array $constraints, array $defaults): array
-    {
+    protected function compilePathVariants(
+        string $path,
+        array $constraints,
+        array $defaults,
+        bool $preserveNativeLocale = false
+    ): array {
         if ($path === '/') {
             $extraArgs = $this->formatStaticDefaults($defaults, []);
             return [
@@ -823,7 +1283,7 @@ class RouteRegistrar
         $usedParams    = [];
 
         foreach ($rawSegments as $segment) {
-            $parsed          = $this->parseSegment($segment, $constraints, $defaults);
+            $parsed          = $this->parseSegment($segment, $constraints, $defaults, $preserveNativeLocale);
             $parsedSegments[] = $parsed;
             foreach ($parsed['paramNames'] as $paramName) {
                 $usedParams[$paramName] = true;
@@ -889,10 +1349,15 @@ class RouteRegistrar
      * @param string                 $segment
      * @param array<string, string>  $constraints
      * @param array<string, mixed>   $defaults
+     * @param bool                   $preserveNativeLocale
      * @return array{compiled: string, standaloneOptional: bool, hasDefault: bool, default: mixed, paramNames: array<int, string>}
      */
-    protected function parseSegment(string $segment, array $constraints, array $defaults): array
-    {
+    protected function parseSegment(
+        string $segment,
+        array $constraints,
+        array $defaults,
+        bool $preserveNativeLocale = false
+    ): array {
         $length = strlen($segment);
         $result = '';
         $paramNames = [];
@@ -906,6 +1371,20 @@ class RouteRegistrar
                 $closing = self::findMatchingBrace($segment, $i);
                 if ($closing !== null) {
                     $inner = substr($segment, $i + 1, $closing - $i - 1);
+
+                    // Preserve CodeIgniter 4's native `{locale}` token when not constrained or bound to a `$locale` method param.
+                    if (
+                        $inner === 'locale'
+                        && $preserveNativeLocale
+                        && ! array_key_exists('locale', $constraints)
+                        && ! array_key_exists('locale', $defaults)
+                    ) {
+                        $hasStaticText = true;
+                        $result       .= '{locale}';
+                        $i             = $closing + 1;
+                        continue;
+                    }
+
                     $token = $this->parseParameterExpression($inner, $constraints, $defaults);
 
                     if ($token !== null) {

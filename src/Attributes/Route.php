@@ -51,6 +51,16 @@ class Route
     public ?int $priority;
 
     /**
+     * @var int|null
+     */
+    public ?int $offset;
+
+    /**
+     * @var string|null
+     */
+    public ?string $namespace;
+
+    /**
      * @var array<int, string>
      */
     public array $filters;
@@ -61,22 +71,26 @@ class Route
     public array $options;
 
     /**
-     * @param string                    $path         Route URI path or class-level prefix
-     * @param string|null               $name         Route name (or name prefix on a class)
-     * @param string|array<int, string> $methods      HTTP verb(s), e.g. 'GET' or ['GET', 'POST']
-     * @param array<string, string>     $requirements Parameter regex constraints (Symfony-style)
-     * @param array<string, mixed>      $defaults     Default parameter values
-     * @param string|null               $host         Hostname constraint (maps to CI4 'hostname')
-     * @param string|null               $subdomain    Subdomain constraint (maps to CI4 'subdomain')
-     * @param int|null                  $priority     Route priority (maps to CI4 'priority')
-     * @param string|array<int, string> $middleware   Laravel-style middleware alias for CI4 'filter'
-     * @param string|array<int, string> $filter       CodeIgniter 4 route filter(s)
-     * @param array<string, string>     $where        Laravel-style alias for $requirements
-     * @param array<string, mixed>      $options      Additional raw CodeIgniter 4 route options
+     * @param string                          $path         Route URI path or class-level prefix
+     * @param string|array<string, mixed>|null $name        Route name (or CI4 options array)
+     * @param string|array<int, string>       $methods      HTTP verb(s), e.g. 'GET' or ['GET', 'POST']
+     * @param array<string, string>           $requirements Parameter regex constraints (Symfony-style)
+     * @param array<string, mixed>            $defaults     Default parameter values
+     * @param string|null                     $host         Hostname constraint (maps to CI4 'hostname')
+     * @param string|null                     $subdomain    Subdomain constraint (maps to CI4 'subdomain')
+     * @param int|null                        $priority     Route priority (maps to CI4 'priority')
+     * @param string|array<int, string>       $middleware   Laravel-style middleware alias for CI4 'filter'
+     * @param string|array<int, string>       $filter       CodeIgniter 4 route filter(s)
+     * @param array<string, string>           $where        Laravel-style alias for $requirements
+     * @param array<string, mixed>            $options      Additional raw CodeIgniter 4 route options
+     * @param string|null                     $as           CodeIgniter 4 alias for $name
+     * @param string|null                     $hostname     CodeIgniter 4 alias for $host
+     * @param int|null                        $offset       CodeIgniter 4 'offset' route option
+     * @param string|null                     $namespace    CodeIgniter 4 'namespace' route option
      */
     public function __construct(
         string $path = '',
-        ?string $name = null,
+        $name = null,
         $methods = [],
         array $requirements = [],
         array $defaults = [],
@@ -86,17 +100,46 @@ class Route
         $middleware = [],
         $filter = [],
         array $where = [],
-        array $options = []
+        array $options = [],
+        ?string $as = null,
+        ?string $hostname = null,
+        ?int $offset = null,
+        ?string $namespace = null
     ) {
+        if (is_array($name)) {
+            $options = array_merge($name, $options);
+            $name    = null;
+        }
+
+        $optionAs        = isset($options['as']) ? (string) $options['as'] : null;
+        $optionFilter    = $options['filter'] ?? [];
+        $optionHostname  = isset($options['hostname']) ? (string) $options['hostname'] : null;
+        $optionSubdomain = isset($options['subdomain']) ? (string) $options['subdomain'] : null;
+        $optionPriority  = isset($options['priority']) ? (int) $options['priority'] : null;
+        $optionOffset    = isset($options['offset']) ? (int) $options['offset'] : null;
+        $optionNamespace = isset($options['namespace']) ? (string) $options['namespace'] : null;
+
+        unset(
+            $options['as'],
+            $options['filter'],
+            $options['hostname'],
+            $options['subdomain'],
+            $options['priority'],
+            $options['offset'],
+            $options['namespace']
+        );
+
         $this->path         = $path;
-        $this->name         = $name;
+        $this->name         = $as ?? $name ?? $optionAs;
         $this->methods      = self::normalizeMethods($methods);
         $this->requirements = array_merge($requirements, $where);
         $this->defaults     = $defaults;
-        $this->host         = $host;
-        $this->subdomain    = $subdomain;
-        $this->priority     = $priority;
-        $this->filters      = self::mergeFilters($middleware, $filter);
+        $this->host         = $hostname ?? $host ?? $optionHostname;
+        $this->subdomain    = $subdomain ?? $optionSubdomain;
+        $this->priority     = $priority ?? $optionPriority;
+        $this->offset       = $offset ?? $optionOffset;
+        $this->namespace    = $namespace ?? $optionNamespace;
+        $this->filters      = self::mergeFilters($middleware, self::mergeFilters($filter, $optionFilter));
         $this->options      = $options;
     }
 
